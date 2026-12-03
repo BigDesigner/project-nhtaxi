@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,10 +5,8 @@ import '../../../core/geocoding.dart';
 import '../../../core/providers.dart';
 import '../../../widgets/error_banner.dart';
 
-/// Address autocomplete backed by Nominatim.
-///
-/// Every keystroke is debounced — Nominatim's usage policy allows roughly one
-/// request per second and searching per character would breach it outright.
+/// User-initiated address search. The public Nominatim service prohibits
+/// autocomplete, so a lookup runs only after submitting the query.
 class AddressSearchSheet extends ConsumerStatefulWidget {
   const AddressSearchSheet({super.key, required this.title});
 
@@ -22,42 +18,45 @@ class AddressSearchSheet extends ConsumerStatefulWidget {
 
 class _AddressSearchSheetState extends ConsumerState<AddressSearchSheet> {
   final _controller = TextEditingController();
-  Timer? _debounce;
+  int _queryGeneration = 0;
   List<GeoPlace> _results = const [];
   bool _loading = false;
   String? _error;
 
   @override
   void dispose() {
-    _debounce?.cancel();
     _controller.dispose();
     super.dispose();
   }
 
   void _onChanged(String value) {
-    _debounce?.cancel();
-    if (value.trim().length < 3) {
-      setState(() {
-        _results = const [];
-        _loading = false;
-      });
-      return;
-    }
-    setState(() => _loading = true);
-    _debounce = Timer(GeocodingService.searchDebounce, () => _search(value));
+    _queryGeneration++;
+    setState(() {
+      _results = const [];
+      _loading = false;
+      _error = null;
+    });
   }
 
-  Future<void> _search(String query) async {
+  Future<void> _search() async {
+    final query = _controller.text.trim();
+    if (_loading || query.length < 3) return;
+    final generation = ++_queryGeneration;
+    setState(() {
+      _results = const [];
+      _loading = true;
+      _error = null;
+    });
     try {
       final results = await ref.read(geocodingProvider).search(query);
-      if (!mounted) return;
+      if (!mounted || generation != _queryGeneration) return;
       setState(() {
         _results = results;
         _loading = false;
         _error = null;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || generation != _queryGeneration) return;
       setState(() {
         _loading = false;
         _error = 'Address lookup failed. Check your connection and try again.';
@@ -88,6 +87,7 @@ class _AddressSearchSheetState extends ConsumerState<AddressSearchSheet> {
               child: TextField(
                 controller: _controller,
                 autofocus: true,
+                textInputAction: TextInputAction.search,
                 decoration: InputDecoration(
                   hintText: 'Search for an address',
                   border: const OutlineInputBorder(),
@@ -97,10 +97,19 @@ class _AddressSearchSheetState extends ConsumerState<AddressSearchSheet> {
                           padding: EdgeInsets.all(12),
                           child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
                         )
-                      : null,
+                      : IconButton(
+                          tooltip: 'Search',
+                          onPressed: _search,
+                          icon: const Icon(Icons.arrow_forward),
+                        ),
                 ),
                 onChanged: _onChanged,
+                onSubmitted: (_) => _search(),
               ),
+            ),
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('Address data © OpenStreetMap contributors'),
             ),
             if (_error != null)
               Padding(padding: const EdgeInsets.all(16), child: ErrorBanner(message: _error!)),

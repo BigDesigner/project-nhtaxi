@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nhtaxi/core/api_client.dart';
@@ -13,6 +15,7 @@ class _FakeApi extends ApiClient {
   _FakeApi(super.tokenStore);
 
   final List<List<dynamic>> sentBatches = [];
+  final List<String> sentPaths = [];
 
   /// Set to make the next post fail the way a dead spot does.
   ApiException? failWith;
@@ -22,6 +25,7 @@ class _FakeApi extends ApiClient {
     final error = failWith;
     if (error != null) throw error;
     final points = (body as Map<String, dynamic>)['points'] as List<dynamic>;
+    sentPaths.add(path);
     sentBatches.add(points);
     return {'recorded': points.length};
   }
@@ -37,6 +41,17 @@ class _FixedLocation extends LocationService {
       point == null ? const LocationResult.failure(LocationFailure.error) : LocationResult.success(point!);
 }
 
+class _DelayedFirstFix extends LocationService {
+  final first = Completer<LocationResult>();
+  int calls = 0;
+
+  @override
+  Future<LocationResult> current() {
+    if (calls++ == 0) return first.future;
+    return Future.value(const LocationResult.success(LatLng(44.20, -71.12)));
+  }
+}
+
 ProviderContainer _containerWith(_FakeApi api, LocationService location) {
   final container = ProviderContainer(
     overrides: [
@@ -50,6 +65,21 @@ ProviderContainer _containerWith(_FakeApi api, LocationService location) {
 
 void main() {
   group('TripPathRecorder', () {
+    test('a fix arriving from the previous trip never enters the new path', () async {
+      final api = _FakeApi(TokenStore());
+      final location = _DelayedFirstFix();
+      final recorder = _containerWith(api, location).read(tripPathRecorderProvider);
+
+      recorder.start('old-trip');
+      recorder.start('new-trip');
+      location.first.complete(const LocationResult.success(LatLng(44.00, -71.12)));
+      await Future<void>.delayed(Duration.zero);
+      await recorder.stop();
+
+      expect(api.sentPaths, ['/api/trips/new-trip/breadcrumbs']);
+      expect(api.sentBatches.single.single['lat'], 44.20);
+    });
+
     test('sends the first point immediately rather than waiting a full interval', () async {
       // The pickup is the single most useful point on the whole path — waiting
       // 30 seconds for it would lose exactly the position that matters most.

@@ -1,6 +1,7 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { and, desc, eq, gte, isNotNull, isNull, like, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
+import type { BatchItem } from "drizzle-orm/batch";
 import {
   AdminCreateTripRequestSchema,
   AdminCreateUserRequestSchema,
@@ -1672,11 +1673,15 @@ admin.openapi(adminCreateTripRoute, async (c) => {
   const { commissionPercent } = await getDriverUsageRates(db);
   const now = new Date();
 
-  await db.update(driverProfilesTable).set({ status: "RESERVED", updatedAt: now }).where(eq(driverProfilesTable.id, body.driverId));
-
-  const [trip] = await db
-    .insert(tripsTable)
+  const tripId = crypto.randomUUID();
+  const availableDriver = () => db
+    .select({ id: driverProfilesTable.id })
+    .from(driverProfilesTable)
+    .where(and(eq(driverProfilesTable.id, body.driverId), eq(driverProfilesTable.status, "AVAILABLE")))
+    .limit(1);
+  const insertTrip = db.insert(tripsTable)
     .values({
+      id: tripId,
       customerId: body.customerId ?? null,
       guestName: body.guestName ?? null,
       guestPhone: body.guestPhone ?? null,
@@ -1701,21 +1706,34 @@ admin.openapi(adminCreateTripRoute, async (c) => {
       assignedAt: now,
     })
     .returning();
-  if (!trip) throw new Error("Insert into trips returned no row");
-
-  await db.insert(tripEventsTable).values({
-    tripId: trip.id,
+  const assignment = db.insert(tripEventsTable).values({
+    // If dispatch or another office request has claimed the driver, a NULL
+    // trip ID aborts the batch before we change the driver or record payment.
+    tripId: sql`(SELECT ${tripId} WHERE EXISTS (${availableDriver().getSQL()}))`,
     status: "DRIVER_ASSIGNED",
     actorId: authUser.userId,
     actorRole: "admin",
     metadata: { driverId: body.driverId },
   });
 
+  const writes: [typeof insertTrip, ...BatchItem<"sqlite">[]] = [
+    insertTrip,
+    assignment,
+    db.update(driverProfilesTable).set({ status: "RESERVED", updatedAt: now })
+      .where(eq(driverProfilesTable.id, body.driverId)),
+  ];
   if (estimatedFareCents != null) {
-    await db
-      .insert(paymentsTable)
-      .values({ tripId: trip.id, amountCents: estimatedFareCents, currency, method: body.paymentMethod, status: "PENDING" });
+    writes.push(db.insert(paymentsTable).values({
+      tripId, amountCents: estimatedFareCents, currency, method: body.paymentMethod, status: "PENDING",
+    }));
   }
+  const result = await db.batch(writes).catch(async (error: unknown) => {
+    if (!(await availableDriver()).length) return null;
+    throw error;
+  });
+  if (!result) return c.json({ error: "Conflict", message: "This driver is not currently available" }, 409);
+  const [trip] = result[0];
+  if (!trip) throw new Error("Insert into trips returned no row");
 
   c.executionCtx.waitUntil(
     logAudit(db, {

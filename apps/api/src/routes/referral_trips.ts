@@ -1,5 +1,5 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
   CompleteReferralTripRequestSchema,
@@ -110,12 +110,14 @@ referralTrips.openapi(startReferralRoute, async (c) => {
     );
   }
 
-  const [busy] = await db
+  const tripId = crypto.randomUUID();
+  const otherActiveTrip = () => db
     .select({ id: tripsTable.id })
     .from(tripsTable)
-    .where(and(eq(tripsTable.driverId, profile.id), inArray(tripsTable.status, [...DRIVER_BUSY_STATUSES])))
+    .where(and(eq(tripsTable.driverId, profile.id), ne(tripsTable.id, tripId),
+      inArray(tripsTable.status, [...DRIVER_BUSY_STATUSES])))
     .limit(1);
-  if (busy) {
+  if ((await otherActiveTrip()).length) {
     return c.json({ error: "Conflict", message: "Finish your current trip before starting another" }, 409);
   }
 
@@ -124,9 +126,9 @@ referralTrips.openapi(startReferralRoute, async (c) => {
   const { commissionPercent } = await getDriverUsageRates(db);
   const now = new Date();
 
-  const [trip] = await db
-    .insert(tripsTable)
-    .values({
+  const result = await db.batch([
+    db.insert(tripsTable).values({
+      id: tripId,
       driverId: profile.id,
       guestName: body.guestName ?? null,
       guestPhone: body.guestPhone ?? null,
@@ -142,20 +144,24 @@ referralTrips.openapi(startReferralRoute, async (c) => {
       requestedAt: now,
       assignedAt: now,
       startedAt: now,
-    })
-    .returning();
-  if (!trip) throw new Error("Insert into trips returned no row");
-
-  await db.batch([
+    }).returning(),
     db.insert(tripEventsTable).values({
-      tripId: trip.id,
+      tripId: sql`(SELECT ${tripId} WHERE NOT EXISTS (${otherActiveTrip().getSQL()}))`,
       status: "TRIP_STARTED",
       actorId: authUser.userId,
       actorRole: "driver",
       metadata: { referral: true, lat: body.lat, lng: body.lng },
     }),
     db.update(driverProfilesTable).set({ status: "BUSY", updatedAt: now }).where(eq(driverProfilesTable.id, profile.id)),
-  ]);
+  ]).catch(async (error: unknown) => {
+    if ((await otherActiveTrip()).length) return null;
+    throw error;
+  });
+  if (!result) {
+    return c.json({ error: "Conflict", message: "Finish your current trip before starting another" }, 409);
+  }
+  const [trip] = result[0];
+  if (!trip) throw new Error("Insert into trips returned no row");
 
   c.executionCtx.waitUntil(
     logAudit(db, {
@@ -236,7 +242,18 @@ referralTrips.openapi(completeReferralRoute, async (c) => {
   const commissionCents =
     trip.commissionPercent != null ? Math.round((estimatedFareCents * trip.commissionPercent) / 100) : null;
 
+  const completionEventId = `referral-completed:${trip.id}`;
   const writes: BatchItem<"sqlite">[] = [
+    // The event's primary key serializes concurrent completions for one trip.
+    // A duplicate aborts the batch before any payment or commission can post.
+    db.insert(tripEventsTable).values({
+      id: completionEventId,
+      tripId,
+      status: "TRIP_COMPLETED",
+      actorId: authUser.userId,
+      actorRole: "driver",
+      metadata: { referral: true, lat: body.lat, lng: body.lng },
+    }),
     db.insert(paymentsTable).values({
       tripId: trip.id,
       amountCents: estimatedFareCents,
@@ -288,17 +305,18 @@ referralTrips.openapi(completeReferralRoute, async (c) => {
       .where(eq(tripsTable.id, tripId))
       .returning()
   );
-  writes.push(
-    db.insert(tripEventsTable).values({
-      tripId,
-      status: "TRIP_COMPLETED",
-      actorId: authUser.userId,
-      actorRole: "driver",
-      metadata: { referral: true, lat: body.lat, lng: body.lng },
-    })
-  );
-
-  const results = await db.batch(writes as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]);
+  const results = await db.batch(writes as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]).catch(async (error: unknown) => {
+    const [completed] = await db
+      .select({ id: tripEventsTable.id })
+      .from(tripEventsTable)
+      .where(eq(tripEventsTable.id, completionEventId))
+      .limit(1);
+    if (completed) return null;
+    throw error;
+  });
+  if (!results) {
+    return c.json({ error: "InvalidState", message: "Trip is already completed" }, 400);
+  }
   const [updated] = results[tripUpdateIndex] as (typeof tripsTable.$inferSelect)[];
 
   // Referral jobs are exactly the case this most needs to catch — no booking

@@ -57,8 +57,13 @@ class BookingState {
 }
 
 class BookingController extends Notifier<BookingState> {
+  int _estimateGeneration = 0;
+
   @override
-  BookingState build() => const BookingState();
+  BookingState build() {
+    ref.onDispose(() => _estimateGeneration++);
+    return const BookingState();
+  }
 
   void setPickup(GeoPlace place) {
     state = state.copyWith(pickup: place, clearEstimate: true, clearError: true);
@@ -74,11 +79,15 @@ class BookingController extends Notifier<BookingState> {
 
   void clearPreferredDriver() => state = state.copyWith(clearPreferredDriver: true);
 
-  void reset() => state = const BookingState();
+  void reset() {
+    _estimateGeneration++;
+    state = const BookingState();
+  }
 
   /// Quotes the fare as soon as both ends are known (plan §4.9 — the
   /// passenger sees distance and price *before* committing).
   Future<void> _estimateIfReady() async {
+    final generation = ++_estimateGeneration;
     final pickup = state.pickup;
     final dropoff = state.dropoff;
     if (pickup == null || dropoff == null) return;
@@ -94,8 +103,10 @@ class BookingController extends Notifier<BookingState> {
           'dropoffLng': dropoff.point.longitude,
         },
       );
+      if (generation != _estimateGeneration) return;
       state = state.copyWith(estimate: FareEstimate.fromJson(json), isEstimating: false);
     } on ApiException catch (e) {
+      if (generation != _estimateGeneration) return;
       state = state.copyWith(isEstimating: false, error: e.message);
     }
   }
@@ -103,6 +114,7 @@ class BookingController extends Notifier<BookingState> {
   /// Books the trip. Returns the created trip so the caller can navigate to
   /// it; dispatch then happens server-side (DispatchCoordinator).
   Future<Trip?> submit() async {
+    if (!state.canSubmit) return null;
     final pickup = state.pickup;
     final dropoff = state.dropoff;
     if (pickup == null || dropoff == null) return null;

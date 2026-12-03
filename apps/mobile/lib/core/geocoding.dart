@@ -22,9 +22,8 @@ class GeoPlace {
 /// no Google Maps bill).
 ///
 /// Nominatim's usage policy caps this at ~1 request/second and asks for an
-/// identifying User-Agent. Callers must debounce (see [searchDebounce]) —
-/// firing per keystroke would breach the policy and risk the public instance
-/// blocking us. Note the User-Agent header only actually takes effect on
+/// identifying User-Agent. Address search is explicitly submitted by the user.
+/// The quota applies across the entire application. Note the User-Agent header only actually takes effect on
 /// native builds; browsers forbid setting it, so Flutter Web sends the
 /// browser's own. Acceptable at this volume, but it's the reason a
 /// self-hosted or paid geocoder is the upgrade path if usage ever grows.
@@ -38,7 +37,6 @@ class GeocodingService {
 
   final Dio _dio;
 
-  static const searchDebounce = Duration(milliseconds: 600);
   static const _base = 'https://nominatim.openstreetmap.org';
 
   /// Biased toward the service area (North Conway, NH — L21) so local

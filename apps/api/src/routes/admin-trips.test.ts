@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
 import { describe, expect, it } from "vitest";
-import { createDb, driverProfilesTable, usersTable } from "@gnncab/db";
+import { createDb, driverProfilesTable, tripsTable, usersTable } from "@gnncab/db";
 import { hashPassword } from "../lib/password";
 import { CookieJar, readJson, req, uniqueEmail } from "../test-utils/http";
 
@@ -66,6 +66,20 @@ async function registerPassenger(email: string) {
 }
 
 describe("POST /api/admin/trips — admin-assigned trips", () => {
+  it("commits only one trip when two office requests claim the same driver", async () => {
+    const adminJar = await createAdminSession();
+    const { driverId } = await registerAvailableDriver(uniqueEmail("assign-race-driver"));
+    const assign = () => req("/api/admin/trips", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...adminJar.csrfHeaders() },
+      body: JSON.stringify({ driverId, ...PICKUP, guestName: "Walk-in", guestPhone: "+16035559999" }),
+    });
+    const replies = await Promise.all([assign(), assign()]);
+    expect(replies.map((reply) => reply.status).sort()).toEqual([201, 409]);
+    const db = createDb(env.DB);
+    expect(await db.select().from(tripsTable).where(eq(tripsTable.driverId, driverId))).toHaveLength(1);
+  });
+
   it("assigns a guest booking to an available driver, reserving them and disclosing the commission rate", async () => {
     const adminJar = await createAdminSession();
     const { driverId } = await registerAvailableDriver(uniqueEmail("assign-guest-driver"));

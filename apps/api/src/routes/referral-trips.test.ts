@@ -5,6 +5,7 @@ import {
   createDb,
   driverProfilesTable,
   driverTripCommissionsTable,
+  paymentsTable,
   tripBreadcrumbsTable,
   tripsTable,
   usersTable,
@@ -83,6 +84,38 @@ async function tripRow(tripId: string) {
 }
 
 describe("opening a referral trip at the kerb", () => {
+  it("refuses ordinary completion before the referral fare is calculated", async () => {
+    const driver = await registerDriver(uniqueEmail("rt-status-d"));
+    const trip = await readJson(await startReferral(driver.jar, site(17)));
+    const res = await req(`/api/trips/${trip.id}/status`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...driver.jar.csrfHeaders() },
+      body: JSON.stringify({ status: "TRIP_COMPLETED" }),
+    });
+    expect(res.status).toBe(400);
+    expect(await tripRow(trip.id)).toMatchObject({
+      status: "TRIP_STARTED",
+      finalFareCents: null,
+    });
+    expect((await completeReferral(driver.jar, trip.id, dropSite(17))).status).toBe(200);
+  });
+
+  it("only writes one payment and commission for concurrent completions", async () => {
+    const driver = await registerDriver(uniqueEmail("rt-concurrent-d"));
+    const trip = await readJson(await startReferral(driver.jar, site(18)));
+    const replies = await Promise.all([
+      completeReferral(driver.jar, trip.id, dropSite(18)),
+      completeReferral(driver.jar, trip.id, dropSite(18)),
+    ]);
+    expect(replies.map((reply) => reply.status).sort()).toEqual([200, 400]);
+    const db = createDb(env.DB);
+    expect(await db.select().from(paymentsTable).where(eq(paymentsTable.tripId, trip.id))).toHaveLength(1);
+    expect(await db.select().from(driverTripCommissionsTable).where(eq(driverTripCommissionsTable.tripId, trip.id)))
+      .toHaveLength(1);
+    const [profile] = await db.select().from(driverProfilesTable).where(eq(driverProfilesTable.id, driver.driverId));
+    expect(profile?.totalTrips).toBe(1);
+  });
+
   it("starts a trip already in progress, from the driver's own position", async () => {
     // No booking exists, so there is nothing to accept and nobody to dispatch.
     // The passenger is getting into the car as the button is pressed.
@@ -115,8 +148,11 @@ describe("opening a referral trip at the kerb", () => {
 
   it("refuses a second job while one is still running", async () => {
     const driver = await registerDriver(uniqueEmail("rt-busy-d"));
-    await startReferral(driver.jar, site(3));
-
+    const replies = await Promise.all([
+      startReferral(driver.jar, site(3)),
+      startReferral(driver.jar, site(4)),
+    ]);
+    expect(replies.map((reply) => reply.status).sort()).toEqual([201, 409]);
     const res = await startReferral(driver.jar, site(4));
     expect(res.status).toBe(409);
   });

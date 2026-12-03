@@ -39,71 +39,87 @@ class TripPathRecorder {
   static const _maxBatch = 200;
 
   Timer? _timer;
-  String? _tripId;
-  final List<Map<String, dynamic>> _buffer = [];
-  bool _flushing = false;
+  _PathRecording? _recording;
 
-  bool get isRecording => _tripId != null;
+  bool get isRecording => _recording != null;
 
   /// Starts recording for [tripId]. Safe to call repeatedly for the same trip.
   void start(String tripId) {
-    if (_tripId == tripId) return;
-    stop();
-    _tripId = tripId;
-    _timer = Timer.periodic(sampleInterval, (_) => _sample());
+    if (_recording?.tripId == tripId) return;
+    unawaited(stop());
+    final recording = _PathRecording(tripId, _ref.read(apiClientProvider));
+    _recording = recording;
+    _timer = Timer.periodic(sampleInterval, (_) => _sample(recording));
     // Don't wait 30 seconds for the first point — the pickup itself is the
     // most useful one on the whole path.
-    _sample();
+    unawaited(_sample(recording));
   }
 
   /// Stops recording and makes a final attempt to send whatever is buffered.
   Future<void> stop() async {
     _timer?.cancel();
     _timer = null;
-    if (_tripId == null) return;
-    await _flush();
-    _tripId = null;
-    _buffer.clear();
+    final recording = _recording;
+    _recording = null;
+    if (recording == null) return;
+    await recording.upload;
+    while (recording.points.isNotEmpty && await _flush(recording)) {}
   }
 
-  Future<void> _sample() async {
-    final result = await _ref.read(locationServiceProvider).current();
+  Future<void> _sample(_PathRecording recording) async {
+    if (recording.sampling) return;
+    recording.sampling = true;
+    final location = _ref.read(locationServiceProvider);
+    final result = await location.current().whenComplete(() => recording.sampling = false);
+    if (_recording != recording) return;
     final point = result.point;
     // A refused or unavailable fix is not an error worth interrupting a
     // driving job for — the next sample may well succeed.
     if (point == null) return;
 
-    _buffer.add({
+    recording.points.add({
       'lat': point.latitude,
       'lng': point.longitude,
       'recordedAt': DateTime.now().toUtc().toIso8601String(),
     });
-    await _flush();
+    if (recording.upload != null) return;
+    final upload = _flush(recording);
+    recording.upload = upload;
+    try {
+      await upload;
+    } finally {
+      recording.upload = null;
+    }
   }
 
-  Future<void> _flush() async {
-    final tripId = _tripId;
-    if (tripId == null || _buffer.isEmpty || _flushing) return;
-
-    _flushing = true;
-    final batch = _buffer.take(_maxBatch).toList();
-    _buffer.removeRange(0, batch.length);
+  Future<bool> _flush(_PathRecording recording) async {
+    final batch = recording.points.take(_maxBatch).toList();
     try {
-      await _ref.read(apiClientProvider).post(
-            '/api/trips/$tripId/breadcrumbs',
+      await recording.api.post(
+            '/api/trips/${recording.tripId}/breadcrumbs',
             body: {'points': batch},
           );
     } on ApiException catch (e) {
       // 400 means the server has closed this trip's path — the points have
       // nowhere to go and retrying forever would just spin. Anything else is
       // treated as transient: put them back and try again next tick.
-      if (e.statusCode != 400) {
-        _buffer.insertAll(0, batch);
-      }
-    } finally {
-      _flushing = false;
+      if (e.statusCode != 400) return false;
+      recording.points.clear();
+      return false;
     }
+    recording.points.removeRange(0, batch.length);
+    return true;
   }
+}
+
+class _PathRecording {
+  _PathRecording(this.tripId, this.api);
+
+  final String tripId;
+  final ApiClient api;
+  final List<Map<String, dynamic>> points = [];
+  Future<bool>? upload;
+  bool sampling = false;
 }
 
 final tripPathRecorderProvider = Provider<TripPathRecorder>((ref) {

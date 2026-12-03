@@ -1,5 +1,5 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { BatchItem } from "drizzle-orm/batch";
 import {
@@ -79,7 +79,7 @@ const ACTIVE_TRIP_STATUSES = [
   "DRIVER_EN_ROUTE",
   "DRIVER_ARRIVED",
   "TRIP_STARTED",
-];
+] as const;
 // Cancelling is free right up to the moment a driver actually sets off:
 // plans change, and a driver who has only accepted has spent nothing but a
 // tap. Once they're EN_ROUTE they're burning fuel and turning down other
@@ -219,22 +219,15 @@ trips.openapi(createTripRoute, async (c) => {
   const body = c.req.valid("json");
   const db = createDb(c.env.DB);
 
-  const [existing] = await db
+  const tripId = crypto.randomUUID();
+  const otherActiveTrip = () => db
     .select({ id: tripsTable.id })
     .from(tripsTable)
-    .where(and(eq(tripsTable.customerId, authUser.userId), eq(tripsTable.status, "REQUESTED")))
+    .where(and(eq(tripsTable.customerId, authUser.userId), ne(tripsTable.id, tripId),
+      inArray(tripsTable.status, ACTIVE_TRIP_STATUSES)))
     .limit(1);
-  if (existing) {
-    return c.json({ error: "Conflict", message: "You already have an active trip request" }, 409);
-  }
-  // Also cover the other active statuses.
-  for (const status of ACTIVE_TRIP_STATUSES) {
-    const [row] = await db
-      .select({ id: tripsTable.id })
-      .from(tripsTable)
-      .where(and(eq(tripsTable.customerId, authUser.userId), eq(tripsTable.status, status as any)))
-      .limit(1);
-    if (row) return c.json({ error: "Conflict", message: "You already have an active trip" }, 409);
+  if ((await otherActiveTrip()).length) {
+    return c.json({ error: "Conflict", message: "You already have an active trip" }, 409);
   }
 
   const roadMiles = await roadDistanceMiles(c.env, 
@@ -243,9 +236,9 @@ trips.openapi(createTripRoute, async (c) => {
   );
   const { distanceMiles, estimatedFareCents, currency } = await estimateFare(db, roadMiles);
 
-  const [trip] = await db
-    .insert(tripsTable)
-    .values({
+  const result = await db.batch([
+    db.insert(tripsTable).values({
+      id: tripId,
       customerId: authUser.userId,
       pickupLat: body.pickupLat,
       pickupLng: body.pickupLng,
@@ -259,16 +252,25 @@ trips.openapi(createTripRoute, async (c) => {
       estimatedFareCents,
       currency,
       status: "REQUESTED",
-    })
-    .returning();
+    }).returning(),
+    // The event requires a non-null trip ID. A concurrent booking rolls back
+    // this entire batch instead of leaving a second trip or payment.
+    db.insert(tripEventsTable).values({
+      tripId: sql`(SELECT ${tripId} WHERE NOT EXISTS (${otherActiveTrip().getSQL()}))`,
+      status: "REQUESTED",
+      actorId: authUser.userId,
+      actorRole: "customer",
+    }),
+    db.insert(paymentsTable).values({
+      tripId, amountCents: estimatedFareCents, currency, method: body.paymentMethod, status: "PENDING",
+    }),
+  ]).catch(async (error: unknown) => {
+    if ((await otherActiveTrip()).length) return null;
+    throw error;
+  });
+  if (!result) return c.json({ error: "Conflict", message: "You already have an active trip" }, 409);
+  const [trip] = result[0];
   if (!trip) throw new Error("Insert into trips returned no row");
-
-  await db
-    .insert(tripEventsTable)
-    .values({ tripId: trip.id, status: "REQUESTED", actorId: authUser.userId, actorRole: "customer" });
-  await db
-    .insert(paymentsTable)
-    .values({ tripId: trip.id, amountCents: estimatedFareCents, currency, method: body.paymentMethod, status: "PENDING" });
 
   c.executionCtx.waitUntil(
     logAudit(db, {
@@ -492,6 +494,9 @@ trips.openapi(updateStatusRoute, async (c) => {
   if (!VALID_TRANSITIONS[trip.status]?.includes(status)) {
     return c.json({ error: "InvalidTransition", message: `Cannot transition from ${trip.status} to ${status}` }, 400);
   }
+  if (status === "TRIP_COMPLETED" && trip.origin === "DRIVER_REFERRAL") {
+    return c.json({ error: "InvalidTransition", message: "Use referral completion to price and close this trip" }, 400);
+  }
 
   const now = new Date();
   const updates: Partial<typeof tripsTable.$inferInsert> = { status: status as any, updatedAt: now };
@@ -517,7 +522,16 @@ trips.openapi(updateStatusRoute, async (c) => {
   // double-charge the driver. D1 has no interactive transactions, so batch()
   // is the atomicity primitive here (drizzle's .transaction() emits
   // BEGIN/COMMIT as separate round trips, which D1 does not honour).
-  const writes: BatchItem<"sqlite">[] = [];
+  const writes: BatchItem<"sqlite">[] = [
+    // A stale transition selects no trip ID. The event's NOT NULL constraint
+    // then aborts the batch before any driver, commission, or payment writes.
+    db.insert(tripEventsTable).values({
+      tripId: sql`(SELECT id FROM trips WHERE id = ${tripId} AND status = ${trip.status})`,
+      status,
+      actorId: authUser.userId,
+      actorRole: authUser.role,
+    }),
+  ];
 
   if (status === "TRIP_STARTED") {
     updates.startedAt = now;
@@ -601,17 +615,21 @@ trips.openapi(updateStatusRoute, async (c) => {
     writes.push(db.update(driverProfilesTable).set({ status: "AVAILABLE", updatedAt: now }).where(eq(driverProfilesTable.id, trip.driverId)));
   }
 
-  // The trip row itself goes last so that if any earlier statement in the
-  // batch fails, the trip keeps its old status and the whole transition can
-  // be safely retried.
   const tripUpdateIndex = writes.length;
   writes.push(db.update(tripsTable).set(updates).where(eq(tripsTable.id, tripId)).returning());
-  writes.push(db.insert(tripEventsTable).values({ tripId, status, actorId: authUser.userId, actorRole: authUser.role }));
 
-  // `writes` is always non-empty (the two pushes above) — the cast just
-  // satisfies batch()'s non-empty-tuple signature, which a dynamically
-  // built array can't express.
-  const results = await db.batch(writes as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]);
+  const results = await db.batch(writes as [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]]).catch(async (error: unknown) => {
+    const [current] = await db
+      .select({ status: tripsTable.status })
+      .from(tripsTable)
+      .where(eq(tripsTable.id, tripId))
+      .limit(1);
+    if (!current || current.status !== trip.status) return null;
+    throw error;
+  });
+  if (!results) {
+    return c.json({ error: "InvalidTransition", message: "Trip status changed. Refresh the trip and try again." }, 400);
+  }
   const [updated] = results[tripUpdateIndex] as (typeof tripsTable.$inferSelect)[];
 
   if (chargedCommissionCents != null && trip.driverId) {

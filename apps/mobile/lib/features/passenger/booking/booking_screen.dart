@@ -47,24 +47,35 @@ class _BookingScreenState extends ConsumerState<BookingScreen> {
   }
 
   Future<void> _useCurrentLocation({bool silent = false}) async {
+    if (!mounted || _locating) return;
+    final previousPickup = ref.read(bookingControllerProvider).pickup;
+    if (silent && previousPickup != null) return;
     setState(() => _locating = true);
     final result = await ref.read(locationServiceProvider).current();
     if (!mounted) return;
-    setState(() => _locating = false);
 
     if (!result.isSuccess) {
       // On first load we ask quietly: a refusal just leaves the field empty
       // for them to type into. Only complain if they explicitly asked.
-      if (!silent) {
-        setState(() => _locationNotice = LocationService.messageFor(result.failure!));
-      }
+      setState(() {
+        _locating = false;
+        if (!silent) _locationNotice = LocationService.messageFor(result.failure!);
+      });
       return;
     }
 
-    final address = await ref.read(geocodingProvider).reverse(result.point!);
+    final point = result.point!;
+    String? address;
+    try {
+      address = await ref.read(geocodingProvider).reverse(point);
+    } catch (_) {
+      // A valid GPS fix is still usable when the address service is unavailable.
+    }
     if (!mounted) return;
+    setState(() => _locating = false);
+    if (ref.read(bookingControllerProvider).pickup != previousPickup) return;
     ref.read(bookingControllerProvider.notifier).setPickup(
-          GeoPlace(displayName: address ?? 'Current location', point: result.point!),
+          GeoPlace(displayName: address ?? 'Current location', point: point),
         );
     setState(() => _locationNotice = null);
     _fitToSelection();

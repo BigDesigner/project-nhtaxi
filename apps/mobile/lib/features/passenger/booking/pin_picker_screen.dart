@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -39,102 +37,46 @@ class PinPickerScreen extends ConsumerStatefulWidget {
 
 class _PinPickerScreenState extends ConsumerState<PinPickerScreen> {
   final _mapController = MapController();
-  Timer? _debounce;
-
-  /// How far the pin must move before the shown address is considered stale.
-  /// Settling the map, or a fingertip's worth of drift, shouldn't throw away
-  /// a perfectly good address and force another Nominatim round trip.
-  static const _staleDistanceMeters = 20.0;
-
-  static const _distance = Distance();
-
   late LatLng _point = widget.initial;
   late String? _address = widget.initialAddress;
-  /// Where [_address] was resolved for, so tiny movements can be ignored.
-  late LatLng? _addressPoint = widget.initialAddress == null ? null : widget.initial;
+  int _pinRevision = 0;
   bool _resolving = false;
-  Future<void>? _inFlight;
-
-  @override
-  void initState() {
-    super.initState();
-    if (_address == null) _resolveAddress();
-  }
 
   @override
   void dispose() {
-    _debounce?.cancel();
     _mapController.dispose();
     super.dispose();
   }
 
-  /// Reverse-geocodes after the map settles. Debounced for the same reason
-  /// address search is: Nominatim allows about one request a second, and a
-  /// pan generates a continuous stream of position updates.
   void _onMapMoved(MapCamera camera, bool hasGesture) {
-    if (!hasGesture) return;
-    _point = camera.center;
-
-    // Still describing essentially the same spot — leave the address alone.
-    if (_addressPoint != null && _distance(_addressPoint!, _point) < _staleDistanceMeters) return;
-
-    _debounce?.cancel();
+    if (camera.center == _point) return;
     setState(() {
+      _point = camera.center;
       _address = null;
-      _addressPoint = null;
-      _resolving = true;
+      _pinRevision++;
     });
-    _debounce = Timer(GeocodingService.searchDebounce, _resolveAddress);
-  }
-
-  Future<void> _resolveAddress() async {
-    final target = _point;
-    setState(() => _resolving = true);
-    final future = _run(target);
-    _inFlight = future;
-    await future;
-  }
-
-  Future<void> _run(LatLng target) async {
-    try {
-      final name = await ref.read(geocodingProvider).reverse(target);
-      if (!mounted) return;
-      setState(() {
-        // A late reply for a spot the passenger has since panned away from
-        // would label the pin with the wrong street.
-        if (target == _point) {
-          _address = name;
-          _addressPoint = name == null ? null : target;
-        }
-        _resolving = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _resolving = false);
-    }
   }
 
   Future<void> _confirm() async {
-    // Tapping Confirm while the lookup is still in flight used to hand back
-    // bare coordinates, which is what the passenger then saw on their trip
-    // card instead of a street name. Wait for the pending answer first.
-    if (_resolving && _inFlight != null) {
-      await _inFlight;
+    if (_resolving) return;
+    final target = _point;
+    final revision = _pinRevision;
+    var address = _address;
+    if (address == null) {
+      setState(() => _resolving = true);
+      try {
+        address = await ref.read(geocodingProvider).reverse(target);
+      } catch (_) {
+        // Coordinates keep the selected point usable during lookup failures.
+      }
       if (!mounted) return;
-    }
-    // Retry once before giving up: the reverse lookup often lands right
-    // behind an address search and gets rate-limited by Nominatim.
-    if (_address == null) {
-      await _resolveAddress();
-      if (!mounted) return;
+      setState(() => _resolving = false);
+      if (revision != _pinRevision) return;
     }
 
-    // Coordinates remain the last resort — some pickup spots genuinely have
-    // no street address, and a usable flow beats a blocked one.
-    final label = _address ??
-        '${_point.latitude.toStringAsFixed(5)}, ${_point.longitude.toStringAsFixed(5)}';
-    if (!mounted) return;
-    Navigator.of(context).pop(GeoPlace(displayName: label, point: _point));
+    final label = address ??
+        '${target.latitude.toStringAsFixed(5)}, ${target.longitude.toStringAsFixed(5)}';
+    Navigator.of(context).pop(GeoPlace(displayName: label, point: target));
   }
 
   @override
@@ -209,7 +151,7 @@ class _PinPickerScreenState extends ConsumerState<PinPickerScreen> {
                                   ],
                                 )
                               : Text(
-                                  _address ?? 'Address not found — the pin location will still be used',
+                                  _address ?? 'Confirm to look up the address at this pin',
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -218,7 +160,7 @@ class _PinPickerScreenState extends ConsumerState<PinPickerScreen> {
                     ),
                     const SizedBox(height: 12),
                     FilledButton(
-                      onPressed: _confirm,
+                      onPressed: _resolving ? null : _confirm,
                       style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
                       child: const Text('Confirm this location'),
                     ),

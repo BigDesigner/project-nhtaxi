@@ -87,7 +87,8 @@ describe("trips — request & dispatch", () => {
         body: JSON.stringify({ ...PICKUP, ...DROPOFF, paymentMethod: "cash" }),
       });
 
-    expect((await create()).status).toBe(201);
+    const results = await Promise.all([create(), create()]);
+    expect(results.map((result) => result.status).sort()).toEqual([201, 409]);
     expect((await create()).status).toBe(409);
   });
 
