@@ -1,7 +1,7 @@
 # Handoff
 
 - **Updated**: 2026-12-04; interactive; branch `main`.
-- **Latest validated code**: `868f981`; release hardening, Android manifest, and Hono/ws security updates.
+- **Latest validated code**: `3e4e6a4`; Dependabot Cloudflare/Vitest and GitHub Actions updates.
 - **Maintenance base**: `00bf1e1`; freshly fetched `origin/main` matched 0/0.
 - **Implementation**: `d65b1a9`; pnpm fix `56baf1c`; latest CI follow-up `e0ea4b3`.
 - **Repository**: public, `https://github.com/BigDesigner/project-nhtaxi`.
@@ -10,6 +10,11 @@
   `audit-4e246d5.md` and `audit-a5b1791.md`, preserved unchanged.
 
 ## Latest changes
+
+Dependabot PRs #10 and #8 were merged after their PR checks passed. The
+remaining major upgrades and the Node types mismatch are recorded in the
+[Dependabot review](../.memory-bank/audits/dependabot-review-2026-12-04.md).
+The combined deployment and live HTTP checks passed.
 
 Dependency/security maintenance is implemented. See
 `.memory-bank/audits/maintenance-2026-10-27.md` for versions, rationale,

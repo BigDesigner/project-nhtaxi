@@ -6,6 +6,15 @@ batch of work — this is the file to read to reconstruct context after a gap.
 
 ## Completed Phases
 
+### 2026-12-04 — Reviewed Dependabot updates
+
+Merged `2012db2` for Cloudflare/Vitest tooling and `3e4e6a4` for GitHub
+Actions after reviewing the diffs and PR checks. The combined frozen install
+and full dependency audit passed. Node type and application/framework major
+updates remain open. Typecheck, 212 backend tests, Worker packaging, both
+deployment workflows and live API/web checks passed on the combined code.
+See the [review report](../audits/dependabot-review-2026-12-04.md).
+
 ### 2026-12-04 — Provider-independent release hardening
 
 Local code `bc20df4` makes the three trip creation paths atomic. Event inserts
