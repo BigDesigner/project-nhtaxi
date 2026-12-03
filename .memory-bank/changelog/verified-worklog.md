@@ -22,6 +22,12 @@ Follow-up `3a233f9` declares Android internet and foreground location in the
 main manifest. The packaged debug APK includes all three permissions and is
 available for subsequent field testing.
 
+Deployment follow-up `868f981` updates Hono to 4.13.23 and overrides vulnerable
+ws 8 releases to 8.23.0 for the Cloudflare tooling. The first push's audit
+gate caught the ws advisory before Worker deployment. The patched lock passed
+the full audit, typecheck and all 212 backend tests locally. Worker deploy
+passed and live health, OpenAPI and anonymous driver access were verified.
+
 One sentence per distinct piece of work, in build order. Test/deploy/smoke
 passes for each phase are implied and not re-stated per line unless they
 found something worth remembering on their own.
@@ -1261,7 +1267,8 @@ Release hardening 2026-12-04 on local code `bc20df4` and `3a233f9`: backend **21
 Flutter **107/107**, TypeScript and Flutter analysis clean, web release build
 and Worker dry-run passed. Android debug APK built. See the
 [release report](../audits/release-hardening-2026-12-04.md).
-Production remains on the prior verified release.
+The release and security follow-up were subsequently pushed. See the report
+for production validation.
 
 Maintenance 2026-10-27: backend **209/209**, Flutter **105/105**; TypeScript and Flutter analysis clean; npm audit zero advisories. Release web and Worker dry-run pass. Final CI/deploy status is recorded in `.tasks/handoff.md` and the maintenance report. Historical validation below describes earlier releases.
 

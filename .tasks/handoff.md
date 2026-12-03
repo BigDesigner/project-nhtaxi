@@ -1,7 +1,7 @@
 # Handoff
 
 - **Updated**: 2026-12-04; interactive; branch `main`.
-- **Latest validated local code**: `3a233f9`; release hardening and Android manifest, pending deployment.
+- **Latest validated code**: `868f981`; release hardening, Android manifest, and Hono/ws security updates.
 - **Maintenance base**: `00bf1e1`; freshly fetched `origin/main` matched 0/0.
 - **Implementation**: `d65b1a9`; pnpm fix `56baf1c`; latest CI follow-up `e0ea4b3`.
 - **Repository**: public, `https://github.com/BigDesigner/project-nhtaxi`.
@@ -31,6 +31,12 @@ validation and deliberate version holds; raw npm/Flutter reports are beside it.
 - December 4 local validation: 212/212 backend and 107/107 Flutter tests.
   TypeScript, Flutter analysis, Worker dry-run and web release build passed.
   Android debug APK built with internet and foreground location permissions.
+- December 4 [API deploy](https://github.com/BigDesigner/project-nhtaxi/actions/runs/47218747234)
+  succeeded after dependency updates. Live health and OpenAPI returned 200.
+  Anonymous driver profile returned 401. Security headers were present.
+- December 4 [Mobile](https://github.com/BigDesigner/project-nhtaxi/actions/runs/47218747229)
+  passed Flutter validation and deployed the web build. The canonical web
+  hostname returned 200 after deployment.
 - The numbers below record the October 27 deployed baseline.
 
 - Workspace TypeScript: clean.

@@ -6,9 +6,9 @@
   "preferred_language": "Türkçe",
   "timestamp": "2026-10-27T06:40:48+03:00",
   "active_branch": "main",
-  "last_commit": "3a233f9c67ecfb572c6e79e18fe2da9767148493",
+  "last_commit": "868f9814eef2d17706dafc0eca9812c35fa76b56",
   "git_history_available": true,
-  "worktree_status": "release hardening committed locally; two pre-existing untracked audit reports preserved",
+  "worktree_status": "release hardening pushed; two historical audit reports preserved in this checkout and locally excluded",
   "current_sprint": {
     "sprint_id": "v0.1.0-alpha",
     "active_tasks": []

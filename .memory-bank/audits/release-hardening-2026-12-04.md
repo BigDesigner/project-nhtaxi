@@ -54,3 +54,19 @@ The OSRM URL, fare formula, referral commission rules and deployed production en
   API target for field test writes.
 - No physical Android handset was available to Flutter on this workstation.
   No CI, production deploy, production smoke or remote D1 writes were run.
+
+## Push and deployment follow-up
+
+- Initial push `3c6fbf8`: Mobile published the web build. The Worker [Deploy
+  run](https://github.com/BigDesigner/project-nhtaxi/actions/runs/47217915932)
+  stopped at the security gate on [GHSA-37g9-w4hg-h9qr](https://github.com/advisories/GHSA-37g9-w4hg-h9qr).
+- Commit `868f981` resolves Hono to 4.13.23 and ws to 8.23.0. The complete
+  dependency audit reported zero known advisories, typecheck passed, and all
+  212 backend tests passed again before the push. The audit gate remains enabled.
+- [Deploy](https://github.com/BigDesigner/project-nhtaxi/actions/runs/47218747234)
+  and [Mobile](https://github.com/BigDesigner/project-nhtaxi/actions/runs/47218747229)
+  succeeded on `868f981`.
+- Live read-only smoke: API health and OpenAPI 200, anonymous driver 401,
+  canonical web 200 with the NH Taxi title. No live test trip was created.
+- Two historical audit reports remain on disk and are excluded only in the
+  local Git checkout.
