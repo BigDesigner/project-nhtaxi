@@ -6,6 +6,22 @@ batch of work — this is the file to read to reconstruct context after a gap.
 
 ## Completed Phases
 
+### 2026-12-04 — Provider-independent release hardening
+
+Local code `bc20df4` makes the three trip creation paths atomic. Event inserts
+validate the current status or eligibility inside the D1 batch, so a losing
+request rolls back its trip, payment and driver effects. A unique completion
+event prevents concurrent referral payments and commissions, and the ordinary
+status route cannot close a driver-opened referral. Booking guards stale
+quotes, explicitly submits address search, and confirms the current map pin.
+GPS breadcrumbs from a previous recording cannot leak into the next trip.
+PR validation packages locally until an isolated hosted preview is available.
+The public OSRM endpoint and current fare formula are unchanged.
+
+Follow-up `3a233f9` declares Android internet and foreground location in the
+main manifest. The packaged debug APK includes all three permissions and is
+available for subsequent field testing.
+
 One sentence per distinct piece of work, in build order. Test/deploy/smoke
 passes for each phase are implied and not re-stated per line unless they
 found something worth remembering on their own.
@@ -1240,6 +1256,12 @@ anonymous caller gets 401. **Add a row there when adding an endpoint.** The
 same pattern is worth applying to the other routers if they're ever touched.
 
 ## Validation Status
+
+Release hardening 2026-12-04 on local code `bc20df4` and `3a233f9`: backend **212/212**,
+Flutter **107/107**, TypeScript and Flutter analysis clean, web release build
+and Worker dry-run passed. Android debug APK built. See the
+[release report](../audits/release-hardening-2026-12-04.md).
+Production remains on the prior verified release.
 
 Maintenance 2026-10-27: backend **209/209**, Flutter **105/105**; TypeScript and Flutter analysis clean; npm audit zero advisories. Release web and Worker dry-run pass. Final CI/deploy status is recorded in `.tasks/handoff.md` and the maintenance report. Historical validation below describes earlier releases.
 

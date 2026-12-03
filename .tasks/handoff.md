@@ -1,6 +1,7 @@
 # Handoff
 
-- **Updated**: 2026-10-27; interactive; branch `main`.
+- **Updated**: 2026-12-04; interactive; branch `main`.
+- **Latest validated local code**: `3a233f9`; release hardening and Android manifest, pending deployment.
 - **Maintenance base**: `00bf1e1`; freshly fetched `origin/main` matched 0/0.
 - **Implementation**: `d65b1a9`; pnpm fix `56baf1c`; latest CI follow-up `e0ea4b3`.
 - **Repository**: public, `https://github.com/BigDesigner/project-nhtaxi`.
@@ -27,6 +28,11 @@ validation and deliberate version holds; raw npm/Flutter reports are beside it.
 
 ## Validation
 
+- December 4 local validation: 212/212 backend and 107/107 Flutter tests.
+  TypeScript, Flutter analysis, Worker dry-run and web release build passed.
+  Android debug APK built with internet and foreground location permissions.
+- The numbers below record the October 27 deployed baseline.
+
 - Workspace TypeScript: clean.
 - Backend: 209/209 tests, 38 files.
 - Flutter analysis: clean; tests 105/105.
@@ -44,6 +50,33 @@ validation and deliberate version holds; raw npm/Flutter reports are beside it.
   application checks; `active-session.json.last_commit` names validated code.
 
 ## Next action
+
+**2026-12-04 — Release hardening.** See
+[the release hardening report](../.memory-bank/audits/release-hardening-2026-12-04.md)
+for the D1 trip guards, booking and GPS fixes, PR packaging, test evidence,
+and remaining work. The Google migration is still on hold. Complete
+real-driver Android acceptance before promoting driver tracking behavior.
+
+**2026-12-04 — Keep the public OSRM demo for now.** The owner spoke with the
+company, which may use fixed fares or fares that vary by job. Keep the current
+routing configuration and pricing behavior in place while the company decides.
+Self-hosted OSRM and provider changes are deferred. Revisit route-distance
+requirements once the fare rules are confirmed.
+
+**2026-12-03 — Zero cost is mandatory for maps, address search and routing.**
+The Google Maps Platform migration plan is on hold. External map links remain
+eligible for navigation. Evaluate production-suitable free services with no
+automatic overage charges. Preserve real road distance and fail closed when
+pricing is unavailable.
+
+**2026-10-31 — Google Maps migration plan saved; implementation deferred at
+the user's request.** Read `.tasks/implementation_plan.md` before resuming.
+The plan includes two independent subagent reviews and their cross-check
+amendments. Planning is complete; implementation and production cutover have
+not been approved or started. Begin with Phase 0 only after the user resumes
+and approves it. Do not treat the plan as proof that Google retention terms,
+credentials, quotas, staging isolation or real-device checks have passed.
+No Google services, billing settings, secrets or production data were changed.
 
 Resume feature development or device testing after reading the maintenance
 report. Present a plan before sizeable changes. Follow-up hardening includes
@@ -73,7 +106,8 @@ from Trackcar is governed by ADR 0010; do not repoint `app.` or `tracker.` early
   push delivery remain pending. Never ask for or print secrets.
 - User previously said Brevo was configured; actual welcome/trip email delivery
   still needs a real inbox check. Successful requests alone do not prove mail.
-- Replace public OSRM demo routing before real volume; routing fails closed.
+- Review routing once the company confirms the fare model. Until then the
+  configured demo is temporary and pricing still fails closed on route failure.
 - Supply report address/tax number when wanted. Real branding assets are wired.
 - Device checks: referral happy path with approved driver; live driver GPS to a
   passenger; admin/dual-role behavior; PDF/CSV download/share; branded headers,
