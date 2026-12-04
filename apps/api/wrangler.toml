@@ -13,6 +13,10 @@ routes = [
   { pattern = "api.nhtaxi.com", custom_domain = true }
 ]
 
+[build]
+command = "pnpm run openapi:generate"
+watch_dir = ["src", "scripts", "../../packages/contract/src"]
+
 [[d1_databases]]
 binding = "DB"
 database_name = "gnncab"

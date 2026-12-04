@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
-import { createDb, driverCashCollectionsTable, driverProfilesTable, usersTable } from "@gnncab/db";
+import { describe, expect, it, vi } from "vitest";
+import { createDb, driverCashCollectionsTable, driverProfilesTable, driverSessionsTable, usersTable } from "@gnncab/db";
 import {
   closeOpenSession,
   closeStaleSessions,
@@ -100,10 +100,10 @@ describe("lib/driver-sessions — usage-fee billing math", () => {
     const staleLastSeen = new Date("2026-03-01T13:00:00Z"); // 2h ago
     const freshLastSeen = new Date("2026-03-01T14:55:00Z"); // 5 min ago
 
-    await db.update(driverProfilesTable).set({ lastSeen: staleLastSeen }).where(eq(driverProfilesTable.id, staleDriverId));
-    await db.update(driverProfilesTable).set({ lastSeen: freshLastSeen }).where(eq(driverProfilesTable.id, freshDriverId));
+    await db.update(driverProfilesTable).set({ status: "AVAILABLE", lastSeen: staleLastSeen }).where(eq(driverProfilesTable.id, staleDriverId));
+    await db.update(driverProfilesTable).set({ status: "AVAILABLE", lastSeen: freshLastSeen }).where(eq(driverProfilesTable.id, freshDriverId));
 
-    await openSession(db, staleDriverId, new Date("2026-03-01T12:00:00Z"));
+    const staleSession = await openSession(db, staleDriverId, new Date("2026-03-01T12:00:30Z"));
     await openSession(db, freshDriverId, new Date("2026-03-01T14:50:00Z"));
 
     const closedCount = await closeStaleSessions(db, now, 60);
@@ -114,5 +114,47 @@ describe("lib/driver-sessions — usage-fee billing math", () => {
 
     const [staleDriver] = await db.select().from(driverProfilesTable).where(eq(driverProfilesTable.id, staleDriverId)).limit(1);
     expect(staleDriver!.status).toBe("OFFLINE");
+    const [closed] = await db.select().from(driverSessionsTable).where(eq(driverSessionsTable.id, staleSession.id));
+    expect(closed).toMatchObject({
+      endedAt: staleLastSeen,
+      durationMinutes: 60,
+      chargeCents: 1500,
+      closedReason: "STALE_TIMEOUT",
+    });
+    await closeOpenSession(db, freshDriverId, now, 25, "OFFLINE_TOGGLE");
+  });
+
+  it("uses the session start when no heartbeat exists and keeps an exact-cutoff session open", async () => {
+    const db = createDb(env.DB);
+    const driverId = await registerDriver(uniqueEmail("no-heartbeat"));
+    const startedAt = new Date("2026-04-01T10:00:00Z");
+    const session = await openSession(db, driverId, startedAt);
+
+    expect(await closeStaleSessions(db, new Date("2026-04-01T11:00:00Z"))).toBe(0);
+    expect(await getOpenSession(db, driverId)).not.toBeNull();
+
+    expect(await closeStaleSessions(db, new Date("2026-04-01T11:00:00.001Z"))).toBe(1);
+    const [closed] = await db.select().from(driverSessionsTable).where(eq(driverSessionsTable.id, session.id));
+    expect(closed).toMatchObject({ endedAt: startedAt, durationMinutes: 0, chargeCents: 0 });
+  });
+
+  it("keeps a session open if a fresh heartbeat arrives before the write batch", async () => {
+    const db = createDb(env.DB);
+    const driverId = await registerDriver(uniqueEmail("sweep-heartbeat-race"));
+    const now = new Date("2026-05-01T12:00:00Z");
+    await db.update(driverProfilesTable).set({ status: "AVAILABLE" }).where(eq(driverProfilesTable.id, driverId));
+    await openSession(db, driverId, new Date("2026-05-01T10:00:00Z"));
+
+    const batch = db.batch.bind(db);
+    const intercept = vi.spyOn(db, "batch").mockImplementationOnce(async (statements) => {
+      await db.update(driverProfilesTable).set({ lastSeen: now }).where(eq(driverProfilesTable.id, driverId));
+      return batch(statements);
+    });
+
+    expect(await closeStaleSessions(db, now)).toBe(0);
+    expect(intercept).toHaveBeenCalledOnce();
+    expect(await getOpenSession(db, driverId)).not.toBeNull();
+    const [driver] = await db.select().from(driverProfilesTable).where(eq(driverProfilesTable.id, driverId));
+    expect(driver!.status).toBe("AVAILABLE");
   });
 });

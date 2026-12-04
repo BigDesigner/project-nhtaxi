@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
@@ -5,6 +6,10 @@ import { defineConfig } from "vitest/config";
 // Tests run inside a real workerd instance (via the pool), with the same
 // D1/R2/Durable Object bindings declared in wrangler.toml — not mocks.
 export default defineConfig(async () => {
+  execFileSync(process.execPath, ["--import", "tsx", "scripts/generate-openapi.ts"], {
+    cwd: import.meta.dirname,
+    stdio: "inherit",
+  });
   const migrations = await readD1Migrations(path.join(import.meta.dirname, "migrations"));
 
   return {

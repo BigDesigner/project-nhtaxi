@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "typecheck": "pnpm run openapi:generate && tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "openapi:generate": "tsx scripts/generate-openapi.ts",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply gnncab --local",

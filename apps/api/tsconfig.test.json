@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["@cloudflare/workers-types", "@cloudflare/vitest-plugin/types", "@types/node"]
   },
-  "include": ["test", "vitest.config.ts"]
+  "include": ["test", "vitest.config.ts", "scripts/generate-openapi.ts"]
 }

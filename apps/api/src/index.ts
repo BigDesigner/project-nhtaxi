@@ -1,10 +1,13 @@
 import { createDb } from "@gnncab/db";
+import openApiJson from "../build/openapi";
 import app from "./app";
 import type { Env } from "./env";
 import { closeStaleSessions } from "./lib/driver-sessions";
 
 export { DispatchCoordinator } from "./durable-objects/dispatch-coordinator";
 export { LocationHub } from "./durable-objects/location-hub";
+
+app.get("/api/openapi.json", (c) => c.body(openApiJson, 200, { "Content-Type": "application/json" }));
 
 export default {
   fetch: app.fetch,

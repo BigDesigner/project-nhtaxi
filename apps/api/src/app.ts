@@ -81,15 +81,15 @@ app.get("/api/ws", (c) => {
   return stub.fetch(c.req.raw);
 });
 
-// Code-first contract (L: contract strategy) — the OpenAPI doc below is
-// generated from the zod schemas in packages/contract + the routes
-// registered above, and is what the web (TS) and Flutter (Dart) clients get
-// generated from in later phases. Never hand-edit an openapi.yaml.
-app.doc("/api/openapi.json", {
-  openapi: "3.1.0",
-  info: { title: "NH Taxi API", version: "0.0.0" },
-  servers: [{ url: "/api" }],
-});
+// The packaging script derives the public document from the registered
+// routes and the shared Zod schemas.
+export function generateOpenApiJson(): string {
+  return JSON.stringify(app.getOpenAPIDocument({
+    openapi: "3.1.0",
+    info: { title: "NH Taxi API", version: "0.0.0" },
+    servers: [{ url: "/api" }],
+  }));
+}
 
 app.onError((err, c) => {
   // Framework validation errors (e.g. unsupported media types) are client

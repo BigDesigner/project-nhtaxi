@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import {
   driverCashCollectionsTable,
   driverProfilesTable,
@@ -110,37 +110,71 @@ export async function closeStaleSessions(
   now: Date = new Date(),
   staleMinutes: number = STALE_SESSION_TIMEOUT_MINUTES
 ): Promise<number> {
-  const openSessions = await db
-    .select({
-      id: driverSessionsTable.id,
-      driverId: driverSessionsTable.driverId,
-      startedAt: driverSessionsTable.startedAt,
-      lastSeen: driverProfilesTable.lastSeen,
-    })
-    .from(driverSessionsTable)
-    .innerJoin(driverProfilesTable, eq(driverSessionsTable.driverId, driverProfilesTable.id))
-    .where(isNull(driverSessionsTable.endedAt));
+  // D1 stores these timestamps in whole seconds. Round the cutoff up so
+  // the strict comparison still works when now has a fractional second.
+  const cutoff = Math.ceil((now.getTime() - staleMinutes * 60_000) / 1000);
+  const lastActivity = sql`max(${driverSessionsTable.startedAt}, coalesce(${driverProfilesTable.lastSeen}, ${driverSessionsTable.startedAt}))`;
+  // The elapsed time is nonnegative, so integer division with a 30-second
+  // offset matches computeDurationMinutes, including the half-minute tie.
+  const durationMinutes = sql<number>`(${lastActivity} - ${driverSessionsTable.startedAt} + 30) / 60`;
 
-  if (openSessions.length === 0) return 0;
+  const staleSessions = db.$with("stale_sessions").as(
+    db
+      .select({
+        id: driverSessionsTable.id,
+        driverId: driverSessionsTable.driverId,
+        lastActivity: lastActivity.as("last_activity"),
+        durationMinutes: durationMinutes.as("duration"),
+      })
+      .from(driverProfilesTable)
+      // Keep profiles on the outside of the join so SQLite can look up only
+      // open sessions via the existing (driver_id, ended_at) index.
+      .crossJoin(driverSessionsTable)
+      .where(and(
+        or(isNull(driverProfilesTable.lastSeen), sql`${driverProfilesTable.lastSeen} < ${cutoff}`),
+        eq(driverSessionsTable.driverId, driverProfilesTable.id),
+        isNull(driverSessionsTable.endedAt),
+        sql`${driverSessionsTable.startedAt} < ${cutoff}`,
+      ))
+  );
 
-  const { perMinuteCents } = await getDriverUsageRates(db);
-  let closedCount = 0;
+  const sweep = db.with(staleSessions);
+  const candidate = await sweep.select({ id: staleSessions.id }).from(staleSessions).limit(1).get();
+  if (!candidate) return 0;
 
-  for (const session of openSessions) {
-    const lastActivity =
-      session.lastSeen && session.lastSeen.getTime() > session.startedAt.getTime() ? session.lastSeen : session.startedAt;
-    const staleMs = now.getTime() - lastActivity.getTime();
-    if (staleMs <= staleMinutes * 60_000) continue;
+  const globalUsageRate = db
+    .select({ perMinuteCents: pricingConfigTable.driverUsagePerMinuteCents })
+    .from(pricingConfigTable)
+    .where(isNull(pricingConfigTable.cityId))
+    .limit(1);
 
-    await closeSessionRow(db, { id: session.id, startedAt: session.startedAt }, lastActivity, perMinuteCents, "STALE_TIMEOUT");
-    await db
+  // Both writes recheck activity in the same transaction. Update profiles
+  // first because the candidate selection depends on the sessions still
+  // being open. Changing status leaves the candidate selection intact.
+  const [, closed] = await db.batch([
+    sweep
       .update(driverProfilesTable)
       .set({ status: "OFFLINE", updatedAt: now })
-      .where(eq(driverProfilesTable.id, session.driverId));
-    closedCount += 1;
-  }
+      .where(inArray(driverProfilesTable.id, db.select({ driverId: staleSessions.driverId }).from(staleSessions))),
+    sweep
+      .update(driverSessionsTable)
+      .set({
+        endedAt: sql`${staleSessions.lastActivity}`,
+        durationMinutes: sql`${staleSessions.durationMinutes}`,
+        chargeCents: sql`${staleSessions.durationMinutes} * coalesce((${globalUsageRate}), ${DEFAULT_PER_MINUTE_CENTS})`,
+        closedReason: "STALE_TIMEOUT",
+        updatedAt: now,
+      })
+      .from(staleSessions)
+      .where(and(
+        // Give SQLite the target IDs up front so UPDATE FROM can seek into
+        // the session primary key instead of scanning the closed history.
+        inArray(driverSessionsTable.id, db.select({ id: staleSessions.id }).from(staleSessions)),
+        eq(driverSessionsTable.id, staleSessions.id),
+      )),
+  ]);
 
-  return closedCount;
+  return closed.meta.changes;
 }
 
 export function toSessionResponse(session: DriverSession) {
