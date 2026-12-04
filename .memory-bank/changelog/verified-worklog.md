@@ -6,6 +6,15 @@ batch of work — this is the file to read to reconstruct context after a gap.
 
 ## Completed Phases
 
+### 2026-12-04 — Worker CPU fixes on main
+
+Main commit `fa6afa3` integrates the deployed cron and OpenAPI optimizations.
+Its Worker dry-run bundle matches the locally verified release bundle.
+Typecheck and 215 API tests passed. The existing Worker-only
+[release](https://github.com/BigDesigner/project-nhtaxi/actions/runs/47338171020)
+deployed the code without a D1 migration. The integration push skips the
+standard workflow, which would invoke migrations for an already-live release.
+
 ### 2026-12-04 — Reviewed Dependabot updates
 
 Merged `2012db2` for Cloudflare/Vitest tooling and `3e4e6a4` for GitHub

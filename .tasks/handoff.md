@@ -1,7 +1,7 @@
 # Handoff
 
 - **Updated**: 2026-12-04; interactive; branch `main`.
-- **Latest validated code**: `3e4e6a4`; Dependabot Cloudflare/Vitest and GitHub Actions updates.
+- **Latest validated code**: `fa6afa3`; Worker CPU improvements.
 - **Maintenance base**: `00bf1e1`; freshly fetched `origin/main` matched 0/0.
 - **Implementation**: `d65b1a9`; pnpm fix `56baf1c`; latest CI follow-up `e0ea4b3`.
 - **Repository**: public, `https://github.com/BigDesigner/project-nhtaxi`.
@@ -10,6 +10,12 @@
   `audit-4e246d5.md` and `audit-a5b1791.md`, preserved unchanged.
 
 ## Latest changes
+
+Both Worker CPU improvements are in `main`. The Worker bundle matches the
+verified candidate deployed as `a5fc5961-6334-456e-bd50-7e615fa356c0`.
+The 15-minute cron and build-time OpenAPI are live. Workspace typecheck,
+215 API tests, Worker dry-run, and the live OpenAPI response digest passed.
+See the [Worker report](../.memory-bank/audits/testreport-26a45c8.md).
 
 Dependabot PRs #10 and #8 were merged after their PR checks passed. The
 remaining major upgrades and the Node types mismatch are recorded in the
